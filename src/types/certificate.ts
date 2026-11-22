@@ -10,9 +10,12 @@ export interface CertificateFileInfo {
   id: number;
   fileName: string;
   fileType: string;
+  // Supporting document (visa, ...). The backend only sends these to the DSA and the submitting student.
+  additional?: boolean | null;
 }
 
 export const MAX_CERTIFICATE_FILES = 5;
+export const MAX_ADDITIONAL_FILES = 5;
 export const MAX_CERTIFICATE_FILE_BYTES = 10 * 1024 * 1024;
 
 /** A downloadable file of a certificate: `path` is relative to the certificates API. */
@@ -22,13 +25,20 @@ export interface CertificateDownload {
   fileName: string;
 }
 
-/** Files of a certificate, falling back to the legacy single file for old submissions. */
+const toDownload = (cert: AbsenceCertificate, f: CertificateFileInfo): CertificateDownload =>
+  ({ key: String(f.id), path: `${cert.id}/files/${f.id}`, fileName: f.fileName });
+
+/** Medical certificate files, falling back to the legacy single file for old submissions. */
 export const certificateDownloads = (cert: AbsenceCertificate): CertificateDownload[] =>
-  cert.files && cert.files.length > 0
-    ? cert.files.map(f => ({ key: String(f.id), path: `${cert.id}/files/${f.id}`, fileName: f.fileName }))
+  cert.files && cert.files.some(f => !f.additional)
+    ? cert.files.filter(f => !f.additional).map(f => toDownload(cert, f))
     : cert.certificateFileName
       ? [{ key: 'legacy', path: `${cert.id}/file`, fileName: cert.certificateFileName }]
       : [];
+
+/** Additional documents (visa, ...): only present in responses sent to the DSA or the submitting student. */
+export const additionalDownloads = (cert: AbsenceCertificate): CertificateDownload[] =>
+  (cert.files ?? []).filter(f => f.additional).map(f => toDownload(cert, f));
 
 export interface AbsenceCertificate {
   id: number;

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, CheckCircle, XCircle, Clock, FileText, Download, Search, AlertTriangle } from 'lucide-react';
-import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, DsaChoice, DsaReviewPayload, HC_REJECTION_REASON_LABELS, WfCourse, certificateDownloads, sameCourse, summarizeDsaDecisions, isDsaPending, isDsaDecided, toCrsCde } from '../types/certificate';
+import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, DsaChoice, DsaReviewPayload, HC_REJECTION_REASON_LABELS, WfCourse, additionalDownloads, certificateDownloads, sameCourse, summarizeDsaDecisions, isDsaPending, isDsaDecided, toCrsCde } from '../types/certificate';
 import { downloadCertificateFile } from '../utils/certificateFiles';
 
 const API = 'https://hc.aui.ma/api/consultations/certificates';
@@ -195,7 +195,9 @@ const DSACertificates: React.FC = () => {
 
   const handleDownloadAll = async (cert: AbsenceCertificate) => {
     try {
-      for (const file of certificateDownloads(cert)) await downloadCertificateFile(API, file);
+      for (const file of [...certificateDownloads(cert), ...additionalDownloads(cert)]) {
+        await downloadCertificateFile(API, file);
+      }
     } catch {
       setError('Could not download file.');
     }
@@ -370,6 +372,20 @@ const DSACertificates: React.FC = () => {
                     </button>
                   </div>
                 ))}
+                {additionalDownloads(selected).length > 0 && (
+                  <div className="pt-2 border-t border-gray-200 space-y-2">
+                    <p className="text-xs text-gray-500">Additional Documents (DSA only)</p>
+                    {additionalDownloads(selected).map(file => (
+                      <div key={file.key} className="flex items-center gap-3">
+                        <FileText className="w-4 h-4 text-orange-400 flex-shrink-0" />
+                        <span className="text-gray-700 min-w-0 truncate flex-1">{file.fileName}</span>
+                        <button onClick={() => handleDownloadFile(file)} className="text-orange-600 hover:text-orange-800 text-xs flex items-center gap-1 flex-shrink-0">
+                          <Download className="w-3 h-3" /> Download
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {!canDecide && (

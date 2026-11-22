@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Upload, FileText, Clock, CheckCircle, XCircle, Plus, Eye, Download, AlertTriangle, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, HC_REJECTION_REASON_LABELS, certificateDownloads, summarizeDsaDecisions } from '../types/certificate';
+import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, MAX_ADDITIONAL_FILES, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, HC_REJECTION_REASON_LABELS, additionalDownloads, certificateDownloads, summarizeDsaDecisions } from '../types/certificate';
 import { downloadCertificateFile } from '../utils/certificateFiles';
 
 const API = 'https://hc.aui.ma/api/consultations/certificates';
@@ -75,6 +75,9 @@ const StudentCertificates: React.FC = () => {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [viewCert, setViewCert] = useState<AbsenceCertificate | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Supporting documents (visa, ...): sent separately and visible to the DSA only.
+  const [additionalFiles, setAdditionalFiles] = useState<File[]>([]);
+  const additionalInputRef = useRef<HTMLInputElement>(null);
 
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceFilterRecord[]>([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
@@ -161,6 +164,29 @@ const StudentCertificates: React.FC = () => {
     setSelectedFiles(prev => prev.filter((_, i) => i !== index));
   };
 
+  // Same rules as addFiles, for the DSA-only supporting documents.
+  const addAdditionalFiles = (picked: FileList | null) => {
+    if (!picked || picked.length === 0) return;
+    const incoming = Array.from(picked);
+    const tooBig = incoming.filter(f => f.size > MAX_CERTIFICATE_FILE_BYTES);
+    const fresh = incoming.filter(f => f.size <= MAX_CERTIFICATE_FILE_BYTES
+      && !additionalFiles.some(s => s.name === f.name && s.size === f.size));
+    const room = MAX_ADDITIONAL_FILES - additionalFiles.length;
+    if (tooBig.length > 0) {
+      setError(`${tooBig.map(f => f.name).join(', ')} ${tooBig.length > 1 ? 'are' : 'is'} larger than 10 MB.`);
+    } else if (fresh.length > room) {
+      setError(`You can attach at most ${MAX_ADDITIONAL_FILES} additional files per submission.`);
+    } else {
+      setError('');
+    }
+    setAdditionalFiles(prev => [...prev, ...fresh.slice(0, Math.max(room, 0))]);
+    if (additionalInputRef.current) additionalInputRef.current.value = '';
+  };
+
+  const removeAdditionalFile = (index: number) => {
+    setAdditionalFiles(prev => prev.filter((_, i) => i !== index));
+  };
+
   const openForm = () => {
     setShowForm(true);
     setSelectedCourses({});
@@ -221,6 +247,7 @@ const StudentCertificates: React.FC = () => {
       setError('');
       const form = new FormData();
       selectedFiles.forEach(f => form.append('file', f));
+      additionalFiles.forEach(f => form.append('additionalFile', f));
       form.append('studentName', `${user.prenom} ${user.nom}`);
       form.append('studentEmail', user.email);
       if (user.idNum) form.append('studentIdNum', String(user.idNum));
@@ -260,6 +287,7 @@ const StudentCertificates: React.FC = () => {
       }
       setShowForm(false);
       setSelectedFiles([]);
+      setAdditionalFiles([]);
       setSelectedCourses({});
       await fetchCertificates();
     } catch {
@@ -407,6 +435,60 @@ const StudentCertificates: React.FC = () => {
               />
             </div>
 
+            {/* Additional documents (visa, ...) - DSA only */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Additional Documents <span className="text-xs font-normal text-gray-400">(optional)</span>
+                <span className="ml-2 text-xs font-normal text-gray-400">
+                  {additionalFiles.length}/{MAX_ADDITIONAL_FILES} files
+                </span>
+              </label>
+              <p className="text-xs text-gray-500 mb-2">
+                Supporting documents such as a visa. Apart from you, only the Dean of Student Affairs (DSA) can see them.
+              </p>
+              {additionalFiles.length < MAX_ADDITIONAL_FILES && (
+                <div
+                  onClick={() => additionalInputRef.current?.click()}
+                  className="border-2 border-dashed rounded-lg p-5 text-center cursor-pointer transition-colors border-gray-300 hover:border-teal-400 hover:bg-gray-50"
+                >
+                  <Upload className="w-6 h-6 mx-auto mb-1 text-gray-400" />
+                  <p className="text-sm text-gray-600">
+                    {additionalFiles.length > 0 ? 'Click to add another document' : 'Click to upload additional documents'}
+                  </p>
+                  <p className="text-xs text-gray-400 mt-1">
+                    PDF, JPG, PNG — up to {MAX_ADDITIONAL_FILES} files, max 10 MB each
+                  </p>
+                </div>
+              )}
+              {additionalFiles.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {additionalFiles.map((f, i) => (
+                    <li key={`${f.name}-${f.size}`} className="flex items-center gap-3 border border-gray-200 rounded-lg px-3 py-2">
+                      <FileText className="w-4 h-4 text-teal-600 flex-shrink-0" />
+                      <span className="text-sm text-gray-700 flex-1 min-w-0 truncate">{f.name}</span>
+                      <span className="text-xs text-gray-400 flex-shrink-0">{(f.size / 1024 / 1024).toFixed(1)} MB</span>
+                      <button
+                        type="button"
+                        onClick={() => removeAdditionalFile(i)}
+                        className="text-gray-400 hover:text-red-600 flex-shrink-0"
+                        title="Remove file"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <input
+                ref={additionalInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.jpg,.jpeg,.png"
+                className="hidden"
+                onChange={e => addAdditionalFiles(e.target.files)}
+              />
+            </div>
+
             {/* Courses to excuse, derived from the student's attendance records */}
             <div className="space-y-3">
               <p className="text-sm font-semibold text-gray-700 border-b pb-2">Courses to Excuse</p>
@@ -494,7 +576,7 @@ const StudentCertificates: React.FC = () => {
             <div className="flex gap-3 justify-end">
               <button
                 type="button"
-                onClick={() => { setShowForm(false); setSelectedFiles([]); setSelectedCourses({}); }}
+                onClick={() => { setShowForm(false); setSelectedFiles([]); setAdditionalFiles([]); setSelectedCourses({}); }}
                 className="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 text-sm"
               >
                 Cancel
@@ -612,6 +694,26 @@ const StudentCertificates: React.FC = () => {
                   ))}
                 </div>
               </div>
+              {additionalDownloads(viewCert).length > 0 && (
+                <div>
+                  <p className="text-xs text-gray-500 mb-1">Additional Documents (shared with DSA only)</p>
+                  <div className="space-y-1.5">
+                    {additionalDownloads(viewCert).map(file => (
+                      <div key={file.key} className="flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                        <span className="font-medium flex-1 min-w-0 truncate">{file.fileName}</span>
+                        <button
+                          onClick={() => handleDownloadFile(file)}
+                          className="text-teal-600 hover:text-teal-800 flex-shrink-0"
+                          title="Download"
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* HC review section */}
               <div className="border-t pt-4">
