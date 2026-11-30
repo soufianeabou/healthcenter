@@ -8,7 +8,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { UserRole } from '../types/roles';
-import { summarizeDsaDecisions, isDsaPending, isDsaDecided } from '../types/certificate';
+import { summarizeDsaDecisions, isDsaPending, isDsaDecided, isHcCleared, additionalDownloads } from '../types/certificate';
 
 const API = 'https://hc.aui.ma';
 
@@ -368,13 +368,14 @@ const StudentDashboard = ({ user }: { user: any }) => {
   }, [user?.email]);
 
   const pending = certs.filter(c => c.healthCenterStatus === 'PENDING_HC');
-  const hcApproved = certs.filter(c => c.healthCenterStatus === 'APPROVED_HC');
+  const hcApproved = certs.filter(isHcCleared);
   const approved = certs.filter(c => summarizeDsaDecisions(c) === 'APPROVED');
 
   const statusLabel: Record<string, { label: string; color: string }> = {
     PENDING_HC:   { label: 'En attente HC',    color: 'bg-amber-100 text-amber-800' },
     APPROVED_HC:  { label: 'Approuvé HC',       color: 'bg-blue-100 text-blue-800' },
     REJECTED_HC:  { label: 'Refusé HC',         color: 'bg-red-100 text-red-800' },
+    NOT_REQUIRED_HC: { label: 'En attente DSA', color: 'bg-amber-100 text-amber-800' },
     APPROVED_DSA: { label: 'Approuvé DSA',      color: 'bg-green-100 text-green-800' },
     REJECTED_DSA: { label: 'Refusé DSA',        color: 'bg-red-100 text-red-800' },
   };
@@ -432,7 +433,7 @@ const StudentDashboard = ({ user }: { user: any }) => {
               return (
                 <div key={c.id} className="flex items-center gap-3 px-5 py-3">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-800 truncate">{c.certificateFileName || 'Certificat'}</p>
+                    <p className="text-sm font-medium text-gray-800 truncate">{c.certificateFileName || additionalDownloads(c)[0]?.fileName || 'Certificat'}</p>
                     <p className="text-xs text-gray-500">{c.submissionDate ? fmtDate(c.submissionDate) : '—'}</p>
                   </div>
                   <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${st.color}`}>{st.label}</span>
@@ -494,7 +495,7 @@ const DSADashboard = () => {
       .finally(() => setLoading(false));
   }, []);
 
-  // Pending = HC-approved with undecided absences; processed = fully decided.
+  // Pending = HC-cleared with undecided absences; processed = fully decided.
   // Approved/refused count certificates where every absence went the same way.
   const pendingDSA = certs.filter(isDsaPending);
   const processed = certs.filter(isDsaDecided);
@@ -544,7 +545,9 @@ const DSADashboard = () => {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-gray-800 truncate">{c.studentName || c.studentEmail}</p>
                   <p className="text-xs text-gray-500">
-                    HC approuvé · {c.medicalType || '—'} · {c.healthCenterReviewDate ? fmtDate(c.healthCenterReviewDate) : '—'}
+                    {c.healthCenterStatus === 'NOT_REQUIRED_HC'
+                      ? `Documents additionnels · ${fmtDate(c.submissionDate)}`
+                      : `HC approuvé · ${c.medicalType || '—'} · ${c.healthCenterReviewDate ? fmtDate(c.healthCenterReviewDate) : '—'}`}
                   </p>
                 </div>
                 <button onClick={() => navigate('/dsa-certificates')} className="text-xs bg-orange-500 hover:bg-orange-600 text-white px-3 py-1.5 rounded-lg font-medium">

@@ -3,6 +3,8 @@ export type CertificateStatus =
   | 'PENDING_HC'
   | 'APPROVED_HC'
   | 'REJECTED_HC'
+  // Additional documents only: no Health Center review, straight to the DSA.
+  | 'NOT_REQUIRED_HC'
   | 'APPROVED_DSA'
   | 'REJECTED_DSA';
 
@@ -48,8 +50,9 @@ export interface AbsenceCertificate {
   studentEmail: string;
   studentIdNum: string | null;
   submissionDate: string; // ISO datetime
-  certificateFileName: string;
-  certificateFileType: string;
+  // Null when only additional documents were submitted.
+  certificateFileName: string | null;
+  certificateFileType: string | null;
   // Every document of the submission (1..5). Empty on submissions made before
   // multi-file upload; those only have certificateFileName above.
   files?: CertificateFileInfo[];
@@ -202,18 +205,27 @@ export function summarizeDsaDecisions(cert: AbsenceCertificate): 'PENDING' | 'AP
   return 'MIXED';
 }
 
-// A certificate is only actionable by the DSA once the Health Center has
-// approved it; from then on each absence selection is decided individually.
-// "Pending" = HC-approved with at least one absence still undecided.
+// True once the Health Center step is behind (approved) or was never needed
+// (additional documents only).
+export const isHcCleared = (cert: AbsenceCertificate): boolean =>
+  cert.healthCenterStatus === 'APPROVED_HC' || cert.healthCenterStatus === 'NOT_REQUIRED_HC';
+
+// When the request reached the DSA: HC review date, or submission if HC review was not needed.
+export const dsaReceivedDate = (cert: AbsenceCertificate): string | null =>
+  cert.healthCenterStatus === 'NOT_REQUIRED_HC' ? cert.submissionDate : cert.healthCenterReviewDate;
+
+// A certificate is only actionable by the DSA once the Health Center step is
+// cleared; from then on each absence selection is decided individually.
+// "Pending" = HC-cleared with at least one absence still undecided.
 export function isDsaPending(cert: AbsenceCertificate): boolean {
-  return cert.healthCenterStatus === 'APPROVED_HC'
+  return isHcCleared(cert)
     && (cert.absenceSelections ?? []).some(s => s.dsaDecision === 'PENDING');
 }
 
-// "Decided" (history) = HC-approved, has absences, and none left undecided.
+// "Decided" (history) = HC-cleared, has absences, and none left undecided.
 export function isDsaDecided(cert: AbsenceCertificate): boolean {
   const sels = cert.absenceSelections ?? [];
-  return cert.healthCenterStatus === 'APPROVED_HC'
+  return isHcCleared(cert)
     && sels.length > 0
     && sels.every(s => s.dsaDecision !== 'PENDING');
 }

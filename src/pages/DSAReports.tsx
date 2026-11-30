@@ -10,7 +10,7 @@ import {
 } from 'chart.js';
 import { Bar, Doughnut, Line } from 'react-chartjs-2';
 import {
-  AbsenceCertificate, AppealReason, CertificateAbsenceSelection, isDsaDecided, isDsaPending,
+  AbsenceCertificate, AppealReason, CertificateAbsenceSelection, dsaReceivedDate, isDsaDecided, isDsaPending, isHcCleared,
 } from '../types/certificate';
 
 ChartJS.register(
@@ -28,7 +28,7 @@ const DAY = 86_400_000;
 
 /* ── Types ─────────────────────────────────────────────────────────── */
 
-// One ticked absence. INELIGIBLE = the certificate is not HC-approved, so the
+// One ticked absence. INELIGIBLE = the certificate is not HC-cleared, so the
 // DSA cannot decide it yet (it is neither pending nor decided from the DSA's view).
 type Decision = 'APPROVED' | 'REJECTED' | 'NO_WF' | 'PENDING' | 'INELIGIBLE';
 type DateBasis = 'submission' | 'decision';
@@ -62,7 +62,7 @@ const REASON_LABEL: Record<AppealReason, string> = {
   REINSTATEMENT: 'Reinstatement',
   QUIZ_EXAM_MISSING: 'Quiz/Exam missing',
 };
-const HC_LABEL: Record<string, string> = { APPROVED_HC: 'Approved', REJECTED_HC: 'Rejected', PENDING_HC: 'Pending' };
+const HC_LABEL: Record<string, string> = { APPROVED_HC: 'Approved', REJECTED_HC: 'Rejected', PENDING_HC: 'Pending', NOT_REQUIRED_HC: 'Not required' };
 const MEDICAL_LABEL: Record<string, string> = {
   HOSPITALIZATION: 'Hospitalization',
   EXTREME_EMERGENCY: 'Extreme emergency',
@@ -139,7 +139,7 @@ const toRow = (c: AbsenceCertificate, s: CertificateAbsenceSelection, basis: Dat
   absenceDate: s.markedAt ?? s.quizDate,
   session: s.markedTime,
   reason: s.appealReason,
-  decision: c.healthCenterStatus !== 'APPROVED_HC' ? 'INELIGIBLE' : s.dsaDecision,
+  decision: !isHcCleared(c) ? 'INELIGIBLE' : s.dsaDecision,
   dsaReviewer: c.dsaReviewer ?? '',
   dsaReviewDate: c.dsaReviewDate,
 });
@@ -365,11 +365,12 @@ const DSAReports: React.FC = () => {
   const stats = useMemo(() => {
     const hcApproved = scopedCerts.filter(c => c.healthCenterStatus === 'APPROVED_HC').length;
     const hcRejected = scopedCerts.filter(c => c.healthCenterStatus === 'REJECTED_HC').length;
+    const hcNotRequired = scopedCerts.filter(c => c.healthCenterStatus === 'NOT_REQUIRED_HC').length;
     const hcPending = scopedCerts.filter(c => c.healthCenterStatus === 'PENDING_HC').length;
     const dsaDecidedCerts = scopedCerts.filter(isDsaDecided);
     const dsaPendingCerts = scopedCerts.filter(isDsaPending);
     const overdue = dsaPendingCerts.filter(c => {
-      const ref = validDate(c.healthCenterReviewDate) ?? validDate(c.submissionDate);
+      const ref = validDate(dsaReceivedDate(c)) ?? validDate(c.submissionDate);
       return !!ref && Date.now() - ref.getTime() > OVERDUE_DAYS * DAY;
     }).length;
 
@@ -387,13 +388,13 @@ const DSAReports: React.FC = () => {
     });
     const dsaTurn: number[] = [];
     dsaDecidedCerts.forEach(c => {
-      const hc = validDate(c.healthCenterReviewDate);
+      const hc = validDate(dsaReceivedDate(c));
       const dsa = validDate(c.dsaReviewDate);
       if (hc && dsa && dsa >= hc) dsaTurn.push(dsa.getTime() - hc.getTime());
     });
 
     return {
-      submitted: scopedCerts.length, hcApproved, hcRejected, hcPending,
+      submitted: scopedCerts.length, hcApproved, hcRejected, hcPending, hcNotRequired,
       dsaDecided: dsaDecidedCerts.length, dsaPending: dsaPendingCerts.length, overdue,
       requested: rows.length, approved, rejected, pending, ineligible, decided,
       rate: decided ? approved / decided : null,
@@ -475,13 +476,13 @@ const DSAReports: React.FC = () => {
     }
     if (stats.overdue > 0) {
       out.push({ tone: 'warn',
-        text: `${stats.overdue} certificate${stats.overdue > 1 ? 's have' : ' has'} waited more than ${OVERDUE_DAYS} days for a DSA decision since Health Center approval.` });
+        text: `${stats.overdue} certificate${stats.overdue > 1 ? 's have' : ' has'} waited more than ${OVERDUE_DAYS} days for a DSA decision since reaching the DSA.` });
     }
     if (stats.hcPending > 0) {
       out.push({ tone: 'info', text: `${stats.hcPending} certificate${stats.hcPending > 1 ? 's are' : ' is'} still awaiting a Health Center decision.` });
     }
     if (stats.dsaTurnaround !== null) {
-      out.push({ tone: 'info', text: `DSA decisions take ${fmtDuration(stats.dsaTurnaround)} on average after Health Center approval.` });
+      out.push({ tone: 'info', text: `DSA decisions take ${fmtDuration(stats.dsaTurnaround)} on average after a request reaches the DSA.` });
     }
     if (courseAgg.length) {
       out.push({ tone: 'info', text: `Most-appealed course: ${courseAgg[0].name} (${courseAgg[0].requested} absence${courseAgg[0].requested > 1 ? 's' : ''}).` });
@@ -577,6 +578,7 @@ const DSAReports: React.FC = () => {
       ['Health Center approved', stats.hcApproved],
       ['Health Center rejected', stats.hcRejected],
       ['Health Center pending', stats.hcPending],
+      ['Health Center not required (additional documents only)', stats.hcNotRequired],
       ['Certificates fully decided by DSA', stats.dsaDecided],
       ['Certificates pending DSA', stats.dsaPending],
       [`Overdue (> ${OVERDUE_DAYS} days waiting on DSA)`, stats.overdue],
@@ -587,7 +589,7 @@ const DSAReports: React.FC = () => {
       ['Absences awaiting Health Center', stats.ineligible],
       ['Approval rate (decided absences)', stats.rate === null ? '' : pct(stats.rate)],
       ['Avg Health Center turnaround', fmtDuration(stats.hcTurnaround)],
-      ['Avg DSA turnaround (after HC approval)', fmtDuration(stats.dsaTurnaround)],
+      ['Avg DSA turnaround (after reaching the DSA)', fmtDuration(stats.dsaTurnaround)],
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summary), 'Summary');
     const addSheet = (name: string, data: Record<string, Cell>[]) => {
@@ -678,6 +680,7 @@ const DSAReports: React.FC = () => {
             <option value="APPROVED_HC">Health Center: approved</option>
             <option value="PENDING_HC">Health Center: pending</option>
             <option value="REJECTED_HC">Health Center: rejected</option>
+            <option value="NOT_REQUIRED_HC">Health Center: not required</option>
           </select>
           <select value={decisionFilter} onChange={e => setDecisionFilter(e.target.value as 'ALL' | Decision)} className={selectCls} aria-label="DSA decision">
             <option value="ALL">DSA decision: any</option>
@@ -732,7 +735,7 @@ const DSAReports: React.FC = () => {
         <Kpi label="Pending DSA" value={stats.pending} icon={Clock} tone="bg-amber-500"
           sub={stats.overdue > 0 ? `${stats.overdue} overdue (> ${OVERDUE_DAYS} d)` : 'none overdue'} />
         <Kpi label="Avg HC turnaround" value={fmtDuration(stats.hcTurnaround)} icon={Clock} tone="bg-sky-500" sub="submission → HC decision" />
-        <Kpi label="Avg DSA turnaround" value={fmtDuration(stats.dsaTurnaround)} icon={Clock} tone="bg-orange-500" sub="HC approval → DSA decision" />
+        <Kpi label="Avg DSA turnaround" value={fmtDuration(stats.dsaTurnaround)} icon={Clock} tone="bg-orange-500" sub="received by DSA → DSA decision" />
         <Kpi label="Absences rejected" value={stats.rejected} icon={XCircle} tone="bg-red-500"
           sub={stats.decided ? `${pct(stats.rejected / stats.decided)} of decided` : 'no decisions yet'} />
         <Kpi label="Overdue certificates" value={stats.overdue} icon={AlertTriangle} tone={stats.overdue ? 'bg-red-500' : 'bg-gray-400'}
@@ -746,7 +749,7 @@ const DSAReports: React.FC = () => {
             <div className="space-y-3">
               {[
                 { label: 'Submitted', n: stats.submitted, color: 'bg-gray-500' },
-                { label: 'Approved by Health Center', n: stats.hcApproved, color: 'bg-sky-500' },
+                { label: 'Approved by Health Center or not required', n: stats.hcApproved + stats.hcNotRequired, color: 'bg-sky-500' },
                 { label: 'Fully decided by DSA', n: stats.dsaDecided, color: 'bg-green-500' },
               ].map(step => (
                 <div key={step.label}>

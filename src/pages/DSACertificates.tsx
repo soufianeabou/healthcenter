@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Eye, CheckCircle, XCircle, Clock, FileText, Download, Search, AlertTriangle } from 'lucide-react';
-import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, DsaChoice, DsaReviewPayload, HC_REJECTION_REASON_LABELS, WfCourse, additionalDownloads, certificateDownloads, sameCourse, summarizeDsaDecisions, isDsaPending, isDsaDecided, toCrsCde } from '../types/certificate';
+import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, DsaChoice, DsaReviewPayload, HC_REJECTION_REASON_LABELS, WfCourse, additionalDownloads, certificateDownloads, sameCourse, summarizeDsaDecisions, isDsaPending, isDsaDecided, isHcCleared, toCrsCde } from '../types/certificate';
 import { downloadCertificateFile } from '../utils/certificateFiles';
 
 const API = 'https://hc.aui.ma/api/consultations/certificates';
@@ -17,6 +17,9 @@ const APPEAL_REASON_LABELS: Record<AppealReason, string> = {
 const HCBadge = ({ status }: { status: string }) => {
   if (status === 'PENDING_HC') {
     return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-700"><Clock className="w-3 h-3" />HC Pending</span>;
+  }
+  if (status === 'NOT_REQUIRED_HC') {
+    return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800"><FileText className="w-3 h-3" />HC not required</span>;
   }
   const ok = status === 'APPROVED_HC';
   return (
@@ -143,7 +146,8 @@ const DSACertificates: React.FC = () => {
     setDecisions(prev => ({ ...prev, [selectionId]: decision }));
   };
 
-  // The DSA can only decide while the certificate is HC-approved and still
+  // The DSA can only decide while the certificate is HC-approved (or needs no HC
+  // review: additional documents only) and still
   // has undecided absences. Everything else (already reviewed, or not yet
   // approved by the Health Center) opens read-only — decided reviews are kept
   // as a record, and re-submitting would also re-trigger the student's email.
@@ -203,7 +207,7 @@ const DSACertificates: React.FC = () => {
     }
   };
 
-  // The DSA only acts on HC-approved certificates. Pending = still has
+  // The DSA only acts on certificates cleared by (or not needing) HC review. Pending = still has
   // undecided absences; History = fully decided; All = everything on record
   // (including certificates still awaiting or rejected by the Health Center).
   const displayed = certificates
@@ -223,7 +227,7 @@ const DSACertificates: React.FC = () => {
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-gray-800">DSA Certificate Review</h1>
-        <p className="text-gray-500">Process appeal requests for Health Center approved certificates</p>
+        <p className="text-gray-500">Process appeal requests: Health Center approved certificates and additional-document requests</p>
       </div>
 
       {/* Tabs + search */}
@@ -303,7 +307,7 @@ const DSACertificates: React.FC = () => {
                     <td className="px-5 py-4 text-sm text-gray-600 whitespace-nowrap">{new Date(cert.submissionDate).toLocaleDateString()}</td>
                     <td className="px-5 py-4"><HCBadge status={cert.healthCenterStatus} /></td>
                     <td className="px-5 py-4">
-                      {cert.healthCenterStatus !== 'APPROVED_HC'
+                      {!isHcCleared(cert)
                         ? <span className="text-xs text-gray-400">Awaiting HC decision</span>
                         : (cert.absenceSelections ?? []).length === 0
                           ? <span className="text-xs text-gray-400">No absences ticked</span>
@@ -390,7 +394,7 @@ const DSACertificates: React.FC = () => {
 
               {!canDecide && (
                 <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-600">
-                  {selected.healthCenterStatus !== 'APPROVED_HC'
+                  {!isHcCleared(selected)
                     ? 'Read-only — the Health Center has not approved this certificate yet.'
                     : 'Read-only — this review is complete and kept as a record.'}
                   {selected.dsaReviewer ? ` Reviewed by ${selected.dsaReviewer}` : ''}

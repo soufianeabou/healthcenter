@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Upload, FileText, Clock, CheckCircle, XCircle, Plus, Eye, Download, AlertTriangle, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, MAX_ADDITIONAL_FILES, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, HC_REJECTION_REASON_LABELS, additionalDownloads, certificateDownloads, summarizeDsaDecisions } from '../types/certificate';
+import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, MAX_ADDITIONAL_FILES, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, HC_REJECTION_REASON_LABELS, additionalDownloads, certificateDownloads, isHcCleared, summarizeDsaDecisions } from '../types/certificate';
 import { downloadCertificateFile } from '../utils/certificateFiles';
 
 const API = 'https://hc.aui.ma/api/consultations/certificates';
@@ -34,6 +34,12 @@ const StatusBadge = ({ status }: { status: string }) => {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
           <XCircle className="w-3 h-3" /> HC Rejected
+        </span>
+      );
+    case 'NOT_REQUIRED_HC':
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
+          <Clock className="w-3 h-3" /> Pending DSA
         </span>
       );
     case 'APPROVED_DSA':
@@ -74,6 +80,11 @@ const StudentCertificates: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [viewCert, setViewCert] = useState<AbsenceCertificate | null>(null);
+  // Certificate files first; the additional documents when there is no certificate.
+  const listedFiles = (cert: AbsenceCertificate) => {
+    const files = certificateDownloads(cert);
+    return files.length > 0 ? files : additionalDownloads(cert);
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   // Supporting documents (visa, ...): sent separately and visible to the DSA only.
   const [additionalFiles, setAdditionalFiles] = useState<File[]>([]);
@@ -83,6 +94,9 @@ const StudentCertificates: React.FC = () => {
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   // Keyed by course_sis_id — presence of a key means the course is picked.
   const [selectedCourses, setSelectedCourses] = useState<Record<string, { reason: AppealReason | ''; quizDate: string }>>({});
+
+  // Additional documents without a medical certificate: no Health Center review, DSA only.
+  const documentsOnly = selectedFiles.length === 0 && additionalFiles.length > 0;
 
   // The student's courses, derived from their absence records (one entry per course).
   const courses = React.useMemo(() => {
@@ -230,9 +244,13 @@ const StudentCertificates: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedFiles.length === 0 || !user) return;
+    if ((selectedFiles.length === 0 && additionalFiles.length === 0) || !user) return;
 
     const pickedIds = Object.keys(selectedCourses);
+    if (documentsOnly && pickedIds.length === 0) {
+      setError('Please select at least one course: the DSA decides on each course of your request.');
+      return;
+    }
     if (pickedIds.some(id => !selectedCourses[id].reason)) {
       setError('Please choose a reason (reinstatement or quiz) for each selected course.');
       return;
@@ -278,7 +296,7 @@ const StudentCertificates: React.FC = () => {
         const reasons: Record<number, string> = {
           413: 'The upload is too large for the server. Try smaller or fewer files.',
           415: 'Only PDF, JPG or PNG files are accepted.',
-          400: 'The submission was refused (check the number of files and the quiz dates).',
+          400: 'The submission was refused (check the number of files, the selected courses and the quiz dates).',
           401: 'Your session has expired. Please sign in again.',
           403: 'You are not allowed to submit certificates with this account.',
         };
@@ -307,14 +325,15 @@ const StudentCertificates: React.FC = () => {
 
   const handleDownloadAll = async (cert: AbsenceCertificate) => {
     try {
-      for (const file of certificateDownloads(cert)) await downloadCertificateFile(API, file);
+      for (const file of listedFiles(cert)) await downloadCertificateFile(API, file);
     } catch {
       setError('Could not download file.');
     }
   };
 
   const counts = {
-    pending: certificates.filter(c => c.healthCenterStatus === 'PENDING_HC').length,
+    pending: certificates.filter(c => c.healthCenterStatus === 'PENDING_HC'
+      || (c.healthCenterStatus === 'NOT_REQUIRED_HC' && summarizeDsaDecisions(c) === 'PENDING')).length,
     hcApproved: certificates.filter(c => c.healthCenterStatus === 'APPROVED_HC').length,
     dsaApproved: certificates.filter(c => summarizeDsaDecisions(c) === 'APPROVED').length,
     rejected: certificates.filter(c => c.healthCenterStatus === 'REJECTED_HC' || summarizeDsaDecisions(c) === 'REJECTED').length,
@@ -383,7 +402,10 @@ const StudentCertificates: React.FC = () => {
             {/* File upload */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Medical Certificate(s) <span className="text-red-500">*</span>
+                Medical Certificate(s)
+                {documentsOnly
+                  ? <span className="ml-1 text-xs font-normal text-gray-400">(not provided)</span>
+                  : <span className="text-red-500"> *</span>}
                 <span className="ml-2 text-xs font-normal text-gray-400">
                   {selectedFiles.length}/{MAX_CERTIFICATE_FILES} files
                 </span>
@@ -445,7 +467,14 @@ const StudentCertificates: React.FC = () => {
               </label>
               <p className="text-xs text-gray-500 mb-2">
                 Supporting documents such as a visa. Apart from you, only the Dean of Student Affairs (DSA) can see them.
+                You can send them without a medical certificate.
               </p>
+              {documentsOnly && (
+                <p className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2 mb-2">
+                  No medical certificate attached: this request will go directly to the DSA, without Health Center review.
+                  Select at least one course below.
+                </p>
+              )}
               {additionalFiles.length < MAX_ADDITIONAL_FILES && (
                 <div
                   onClick={() => additionalInputRef.current?.click()}
@@ -495,11 +524,15 @@ const StudentCertificates: React.FC = () => {
               {attendanceLoading ? (
                 <p className="text-xs text-gray-500">Loading your courses…</p>
               ) : courses.length === 0 ? (
-                <p className="text-xs text-gray-500">No courses with absences found. You can still submit the certificate.</p>
+                <p className="text-xs text-gray-500">
+                  {documentsOnly
+                    ? 'No courses with absences found. At least one course is needed to send additional documents only.'
+                    : 'No courses with absences found. You can still submit the certificate.'}
+                </p>
               ) : (
                 <>
                   <p className="text-xs text-gray-500">
-                    Select each course this certificate should cover and choose a reason. For a quiz/exam, enter its date.
+                    Select each course this request should cover and choose a reason. For a quiz/exam, enter its date.
                   </p>
                   <div className="space-y-2">
                     {courses.map(course => {
@@ -583,10 +616,10 @@ const StudentCertificates: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={selectedFiles.length === 0 || submitting}
+                disabled={(selectedFiles.length === 0 && additionalFiles.length === 0) || submitting}
                 className="px-5 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 text-sm font-medium"
               >
-                {submitting ? 'Submitting…' : 'Submit Certificate'}
+                {submitting ? 'Submitting…' : documentsOnly ? 'Submit to DSA' : 'Submit Certificate'}
               </button>
             </div>
           </form>
@@ -621,9 +654,9 @@ const StudentCertificates: React.FC = () => {
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-800 truncate">
-                      {certificateDownloads(cert)[0]?.fileName ?? 'Certificate'}
-                      {certificateDownloads(cert).length > 1 && (
-                        <span className="ml-1.5 text-xs font-normal text-gray-500">+{certificateDownloads(cert).length - 1} more</span>
+                      {listedFiles(cert)[0]?.fileName ?? 'Certificate'}
+                      {listedFiles(cert).length > 1 && (
+                        <span className="ml-1.5 text-xs font-normal text-gray-500">+{listedFiles(cert).length - 1} more</span>
                       )}
                     </p>
                     <p className="text-xs text-gray-500">
@@ -652,7 +685,7 @@ const StudentCertificates: React.FC = () => {
                   <button
                     onClick={() => handleDownloadAll(cert)}
                     className="text-gray-400 hover:text-gray-700 transition-colors"
-                    title={certificateDownloads(cert).length > 1 ? 'Download all files' : 'Download certificate'}
+                    title={listedFiles(cert).length > 1 ? 'Download all files' : 'Download file'}
                   >
                     <Download className="w-4 h-4" />
                   </button>
@@ -676,7 +709,7 @@ const StudentCertificates: React.FC = () => {
                 <p className="text-xs text-gray-500 mb-0.5">Submitted</p>
                 <p className="font-medium">{new Date(viewCert.submissionDate).toLocaleString()}</p>
               </div>
-              <div>
+              {certificateDownloads(viewCert).length > 0 && <div>
                 <p className="text-xs text-gray-500 mb-1">{certificateDownloads(viewCert).length > 1 ? 'Files' : 'File'}</p>
                 <div className="space-y-1.5">
                   {certificateDownloads(viewCert).map(file => (
@@ -693,7 +726,7 @@ const StudentCertificates: React.FC = () => {
                     </div>
                   ))}
                 </div>
-              </div>
+              </div>}
               {additionalDownloads(viewCert).length > 0 && (
                 <div>
                   <p className="text-xs text-gray-500 mb-1">Additional Documents (shared with DSA only)</p>
@@ -718,7 +751,9 @@ const StudentCertificates: React.FC = () => {
               {/* HC review section */}
               <div className="border-t pt-4">
                 <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">Health Center Review</p>
-                {viewCert.healthCenterStatus === 'PENDING_HC' ? (
+                {viewCert.healthCenterStatus === 'NOT_REQUIRED_HC' ? (
+                  <p className="text-gray-500">Not required — additional documents only, reviewed by the DSA.</p>
+                ) : viewCert.healthCenterStatus === 'PENDING_HC' ? (
                   <p className="text-yellow-600">Awaiting Health Center review</p>
                 ) : (
                   <div className="space-y-2">
@@ -737,7 +772,7 @@ const StudentCertificates: React.FC = () => {
               </div>
 
               {/* DSA review section — one line per absence, since each is decided individually */}
-              {(viewCert.healthCenterStatus === 'APPROVED_HC') && (
+              {isHcCleared(viewCert) && (
                 <div className="border-t pt-4">
                   <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-3">DSA Review</p>
                   {viewCert.absenceSelections.length === 0 ? (
@@ -772,7 +807,7 @@ const StudentCertificates: React.FC = () => {
             </div>
             <div className="p-5 border-t flex justify-end gap-3">
               <button onClick={() => handleDownloadAll(viewCert)} className="px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2">
-                <Download className="w-4 h-4" /> {certificateDownloads(viewCert).length > 1 ? 'Download all' : 'Download'}
+                <Download className="w-4 h-4" /> {listedFiles(viewCert).length > 1 ? 'Download all' : 'Download'}
               </button>
               <button onClick={() => setViewCert(null)} className="px-4 py-2 bg-teal-600 text-white rounded-lg text-sm hover:bg-teal-700">Close</button>
             </div>

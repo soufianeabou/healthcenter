@@ -56,7 +56,9 @@ const CertificateReview: React.FC = () => {
       const res = await fetch(API);
       if (!res.ok) throw new Error();
       const data = await res.json();
-      setCertificates(Array.isArray(data) ? data : []);
+      // Additional-documents-only requests are for the DSA, not the Health Center.
+      setCertificates(Array.isArray(data)
+        ? data.filter((c: AbsenceCertificate) => c.healthCenterStatus !== 'NOT_REQUIRED_HC') : []);
     } catch {
       setError('Could not load certificates.');
     } finally {
