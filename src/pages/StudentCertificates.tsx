@@ -92,6 +92,7 @@ const StudentCertificates: React.FC = () => {
 
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceFilterRecord[]>([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const [attendanceFailed, setAttendanceFailed] = useState(false);
   // Keyed by course_sis_id — presence of a key means the course is picked.
   const [selectedCourses, setSelectedCourses] = useState<Record<string, { reason: AppealReason | ''; quizDate: string }>>({});
 
@@ -122,7 +123,10 @@ const StudentCertificates: React.FC = () => {
     console.log('[Attendance] logged-in user object:', user);
     console.log('[Attendance] user.idNum =', user?.idNum, '| email =', user?.email);
 
+    setAttendanceFailed(false);
     if (!user?.idNum) {
+      setAttendanceRecords([]);
+      setAttendanceFailed(true);
       console.warn('[Attendance] No user.idNum — cannot query attendance. '
         + 'Log out and back in so the profile is refreshed with the id.');
       return;
@@ -147,9 +151,10 @@ const StudentCertificates: React.FC = () => {
       console.log('[Attendance] parsed records:', Array.isArray(data) ? data.length : 'not-an-array', data);
       setAttendanceRecords(Array.isArray(data) ? data : []);
     } catch (err) {
-      // Attendance system unreachable — student can still submit with no ticked absences.
+      // Attendance system unreachable — a course is required, so the form offers a retry.
       console.error('[Attendance] fetch failed:', err);
       setAttendanceRecords([]);
+      setAttendanceFailed(true);
     } finally {
       setAttendanceLoading(false);
     }
@@ -247,7 +252,7 @@ const StudentCertificates: React.FC = () => {
     if ((selectedFiles.length === 0 && additionalFiles.length === 0) || !user) return;
 
     const pickedIds = Object.keys(selectedCourses);
-    if (documentsOnly && pickedIds.length === 0) {
+    if (pickedIds.length === 0) {
       setError('Please select at least one course: the DSA decides on each course of your request.');
       return;
     }
@@ -520,19 +525,28 @@ const StudentCertificates: React.FC = () => {
 
             {/* Courses to excuse, derived from the student's attendance records */}
             <div className="space-y-3">
-              <p className="text-sm font-semibold text-gray-700 border-b pb-2">Courses to Excuse</p>
+              <p className="text-sm font-semibold text-gray-700 border-b pb-2">
+                Courses to Excuse <span className="text-red-500">*</span>
+              </p>
               {attendanceLoading ? (
                 <p className="text-xs text-gray-500">Loading your courses…</p>
+              ) : attendanceFailed ? (
+                <p className="text-xs text-red-600">
+                  Your courses could not be loaded, and at least one course is required to submit.{' '}
+                  {user?.idNum ? (
+                    <button type="button" onClick={() => void fetchAttendance()} className="font-medium underline">
+                      Try again
+                    </button>
+                  ) : 'Please sign out and sign in again.'}
+                </p>
               ) : courses.length === 0 ? (
-                <p className="text-xs text-gray-500">
-                  {documentsOnly
-                    ? 'No courses with absences found. At least one course is needed to send additional documents only.'
-                    : 'No courses with absences found. You can still submit the certificate.'}
+                <p className="text-xs text-red-600">
+                  No courses with absences found. At least one course is required to submit.
                 </p>
               ) : (
                 <>
                   <p className="text-xs text-gray-500">
-                    Select each course this request should cover and choose a reason. For a quiz/exam, enter its date.
+                    Select at least one course this request should cover and choose a reason. For a quiz/exam, enter its date.
                   </p>
                   <div className="space-y-2">
                     {courses.map(course => {
@@ -616,7 +630,7 @@ const StudentCertificates: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={(selectedFiles.length === 0 && additionalFiles.length === 0) || submitting}
+                disabled={(selectedFiles.length === 0 && additionalFiles.length === 0) || Object.keys(selectedCourses).length === 0 || submitting}
                 className="px-5 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50 text-sm font-medium"
               >
                 {submitting ? 'Submitting…' : documentsOnly ? 'Submit to DSA' : 'Submit Certificate'}
