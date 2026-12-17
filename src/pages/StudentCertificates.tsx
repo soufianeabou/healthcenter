@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Upload, FileText, Clock, CheckCircle, XCircle, Plus, Eye, Download, AlertTriangle, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AbsenceCertificate, AppealReason, AttendanceFilterRecord, CertificateDownload, MAX_ADDITIONAL_FILES, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, HC_REJECTION_REASON_LABELS, additionalDownloads, certificateDownloads, isHcCleared, summarizeDsaDecisions } from '../types/certificate';
+import { AbsenceCertificate, AppealReason, CertificateDownload, MAX_ADDITIONAL_FILES, MAX_CERTIFICATE_FILES, MAX_CERTIFICATE_FILE_BYTES, SelectedAbsencePayload, StudentCourse, HC_REJECTION_REASON_LABELS, additionalDownloads, certificateDownloads, isHcCleared, summarizeDsaDecisions } from '../types/certificate';
 import { downloadCertificateFile } from '../utils/certificateFiles';
 
 const API = 'https://hc.aui.ma/api/consultations/certificates';
@@ -9,7 +9,8 @@ const API = 'https://hc.aui.ma/api/consultations/certificates';
 // attendance.aui.ma sends no CORS headers, so the browser blocks a direct
 // cross-origin call. The gateway calls it server-to-server (no CORS) and
 // attaches the attendance API's static Authorization key.
-const ATTENDANCE_API = 'https://hc.aui.ma/api/attendance/filter';
+// /courses returns all the student's courses, including those without absences.
+const ATTENDANCE_API = 'https://hc.aui.ma/api/attendance/courses';
 
 const APPEAL_REASON_LABELS: Record<AppealReason, string> = {
   REINSTATEMENT: 'Reinstatement',
@@ -90,7 +91,7 @@ const StudentCertificates: React.FC = () => {
   const [additionalFiles, setAdditionalFiles] = useState<File[]>([]);
   const additionalInputRef = useRef<HTMLInputElement>(null);
 
-  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceFilterRecord[]>([]);
+  const [courses, setCourses] = useState<StudentCourse[]>([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceFailed, setAttendanceFailed] = useState(false);
   // Keyed by course_sis_id — presence of a key means the course is picked.
@@ -98,23 +99,6 @@ const StudentCertificates: React.FC = () => {
 
   // Additional documents without a medical certificate: no Health Center review, DSA only.
   const documentsOnly = selectedFiles.length === 0 && additionalFiles.length > 0;
-
-  // The student's courses, derived from their absence records (one entry per course).
-  const courses = React.useMemo(() => {
-    const map = new Map<string, { courseSisId: string; courseName: string; instructorName: string | null; professorId: string | null; absences: number }>();
-    attendanceRecords.forEach(r => {
-      const existing = map.get(r.course_sis_id);
-      if (existing) existing.absences += 1;
-      else map.set(r.course_sis_id, {
-        courseSisId: r.course_sis_id,
-        courseName: r.course_name?.trim() || r.course_sis_id,
-        instructorName: r.instructor_name,
-        professorId: r.marked_by_sis_id,
-        absences: 1,
-      });
-    });
-    return Array.from(map.values());
-  }, [attendanceRecords]);
 
   const fetchAttendance = async () => {
     // Diagnostic: show exactly what identity we have to key the attendance
@@ -125,7 +109,7 @@ const StudentCertificates: React.FC = () => {
 
     setAttendanceFailed(false);
     if (!user?.idNum) {
-      setAttendanceRecords([]);
+      setCourses([]);
       setAttendanceFailed(true);
       console.warn('[Attendance] No user.idNum — cannot query attendance. '
         + 'Log out and back in so the profile is refreshed with the id.');
@@ -148,12 +132,12 @@ const StudentCertificates: React.FC = () => {
       console.log('[Attendance] raw response body:', raw);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = raw ? JSON.parse(raw) : [];
-      console.log('[Attendance] parsed records:', Array.isArray(data) ? data.length : 'not-an-array', data);
-      setAttendanceRecords(Array.isArray(data) ? data : []);
+      console.log('[Attendance] parsed courses:', Array.isArray(data) ? data.length : 'not-an-array', data);
+      setCourses(Array.isArray(data) ? data : []);
     } catch (err) {
       // Attendance system unreachable — a course is required, so the form offers a retry.
       console.error('[Attendance] fetch failed:', err);
-      setAttendanceRecords([]);
+      setCourses([]);
       setAttendanceFailed(true);
     } finally {
       setAttendanceLoading(false);
@@ -523,7 +507,7 @@ const StudentCertificates: React.FC = () => {
               />
             </div>
 
-            {/* Courses to excuse, derived from the student's attendance records */}
+            {/* Courses to excuse: all the student's courses, with or without absences */}
             <div className="space-y-3">
               <p className="text-sm font-semibold text-gray-700 border-b pb-2">
                 Courses to Excuse <span className="text-red-500">*</span>
@@ -541,7 +525,7 @@ const StudentCertificates: React.FC = () => {
                 </p>
               ) : courses.length === 0 ? (
                 <p className="text-xs text-red-600">
-                  No courses with absences found. At least one course is required to submit.
+                  No courses found. At least one course is required to submit.
                 </p>
               ) : (
                 <>

@@ -174,6 +174,15 @@ export interface AttendanceFilterRecord {
   session_date: string | null;  // e.g. "2026-09-15"
 }
 
+// One course of the student, with or without absences (gateway /api/attendance/courses).
+export interface StudentCourse {
+  courseSisId: string;
+  courseName: string;
+  instructorName: string | null;
+  professorId: string | null;
+  absences: number;
+}
+
 export interface DsaReviewPayload {
   dsaReviewer: string;
   decisions: { selectionId: number; dsaDecision: DsaChoice }[];
